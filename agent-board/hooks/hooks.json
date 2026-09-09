@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" pre-task"
+          }
+        ],
+        "description": "Agent board: record subagent dispatches in the activity ledger"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" post-edit"
+          }
+        ],
+        "description": "Agent board: record presence, and tell this agent when a peer is working in the same area"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" context"
+          }
+        ],
+        "description": "Agent board: inject presence summary of other active agents"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" context"
+          }
+        ],
+        "description": "Agent board: refresh presence summary of other active agents"
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" release"
+          }
+        ],
+        "description": "Agent board: remove a subagent from the board when it finishes"
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/board-hook.js\" release"
+          }
+        ],
+        "description": "Agent board: remove this session from the board on exit"
+      }
+    ]
+  }
+}

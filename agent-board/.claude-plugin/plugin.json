@@ -1,0 +1,23 @@
+{
+  "name": "agent-board",
+  "version": "1.0.0",
+  "description": "Presence awareness for concurrent Claude Code agents. Parallel subagents, git worktrees and separate sessions can see who else is working where, and on what. Awareness only - nothing is ever locked and no edit is ever blocked.",
+  "author": {
+    "name": "Matej Turay",
+    "url": "https://github.com/turaym"
+  },
+  "homepage": "https://github.com/turaym/claude-agent-board",
+  "repository": "https://github.com/turaym/claude-agent-board",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "agents",
+    "multi-agent",
+    "orchestration",
+    "worktrees",
+    "presence",
+    "coordination",
+    "hooks",
+    "mcp"
+  ]
+}

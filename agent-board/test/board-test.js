@@ -36,9 +36,9 @@ sh('git', ['worktree', 'add', '-q', WT], MAIN);
 console.log('\n[1] worktree shares the board');
 check('main and worktree map to one board key', board.projectKey(MAIN) === board.projectKey(WT));
 
-function mcp(cwd, calls) {
+function mcp(cwd, calls, env) {
   return new Promise(resolve => {
-    const p = spawn('node', [SERVER], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn('node', [SERVER], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: Object.assign({}, process.env, env || {}) });
     const out = []; let buf = '';
     p.stdout.on('data', d => {
       buf += d; let nl;
@@ -56,8 +56,8 @@ function mcp(cwd, calls) {
   });
 }
 
-function hook(mode, payload) {
-  const p = spawnSync('node', [HOOK, mode], { input: JSON.stringify(payload), encoding: 'utf8' });
+function hook(mode, payload, extra) {
+  const p = spawnSync('node', [HOOK, mode].concat(extra || []), { input: JSON.stringify(payload), encoding: 'utf8' });
   allHookOutput.push(p.stdout || '');
   try { return p.stdout ? JSON.parse(p.stdout) : {}; } catch (e) { return { raw: p.stdout, err: p.stderr }; }
 }
@@ -135,6 +135,78 @@ const ctxOf = r => (r.hookSpecificOutput || {}).additionalContext || '';
   const after = await mcp(WT, [{ name: 'board_read', args: {} }]);
   const afterTxt = after.find(r => r.id === 1).result.content[0].text;
   check('refactorer gone from board', !/## refactorer/.test(afterTxt), afterTxt.slice(0, 200));
+
+  // --- other hosts ----------------------------------------------------------
+  // Codex and Antigravity start one MCP server per app, not per project, so the
+  // server may sit in an unrelated directory and must honour a `cwd` argument.
+  const FOREIGN = path.join(TMP, 'elsewhere');
+  fs.mkdirSync(FOREIGN, { recursive: true });
+  const textOf = (res, id) => ((res.find(r => r.id === id) || {}).result || { content: [{ text: '' }] }).content[0].text;
+
+  console.log('\n[11] a server started outside the repo reaches it through cwd');
+  const f1 = await mcp(FOREIGN, [
+    { name: 'board_announce', args: { agent: 'helper', cwd: WT, scope: 'codex side', areas: ['src/auth'] } },
+    { name: 'board_read', args: { cwd: MAIN } },
+    { name: 'board_read', args: {} },
+  ], { AGENT_BOARD_HOST: 'codex' });
+  check('announce names the repo board', textOf(f1, 1).includes(board.projectKey(MAIN)), textOf(f1, 1).slice(0, 160));
+  check('announce sees the incumbent through cwd', /test-writer/.test(textOf(f1, 1)), textOf(f1, 1).slice(0, 300));
+  check('read from the other worktree sees the announcer', /## helper \[codex\]/.test(textOf(f1, 2)), textOf(f1, 2).slice(0, 300));
+  check('read without cwd outside a repo warns', /Warning: no `cwd`/.test(textOf(f1, 3)), textOf(f1, 3).slice(0, 200));
+  const bad = await mcp(FOREIGN, [{ name: 'board_read', args: { cwd: path.join(TMP, 'missing') } }]);
+  check('a cwd that does not exist is an error, not a silent board', /board error: cwd does not exist/.test(textOf(bad, 1)));
+
+  console.log('\n[12] Codex: apply_patch edits record presence for every file in the patch');
+  const patch = '*** Begin Patch\n*** Update File: src/auth/login.ts\n@@\n-x\n+z\n' +
+    '*** Add File: src/auth/session.ts\n+s\n*** End Patch\n';
+  const codex = { hook_event_name: 'PostToolUse', tool_name: 'apply_patch', cwd: WT,
+    session_id: 'thr_codex123', transcript_path: '/fake/codex.jsonl', tool_input: { command: patch } };
+  const cx = hook('post-edit', codex, ['--host', 'codex']);
+  check('codex edit notice names the peer', /test-writer/.test(ctxOf(cx)), JSON.stringify(cx).slice(0, 200));
+  check('codex notice uses hookSpecificOutput', (cx.hookSpecificOutput || {}).hookEventName === 'PostToolUse');
+  const cxRead = await mcp(MAIN, [{ name: 'board_read', args: {} }]);
+  check('codex session is labelled as codex', /## codex:codex123/.test(textOf(cxRead, 1)), textOf(cxRead, 1).slice(0, 400));
+  check('both patched files are recorded', /login\.ts/.test(textOf(cxRead, 1)) && /session\.ts/.test(textOf(cxRead, 1)));
+  const cxCtx = hook('context', { hook_event_name: 'UserPromptSubmit', cwd: WT, session_id: 'thr_codex123',
+    transcript_path: '/fake/codex.jsonl' }, ['--host', 'codex']);
+  check('codex prompt hook gets the summary', /test-writer/.test(ctxOf(cxCtx)) && !/codex:codex123/.test(ctxOf(cxCtx)));
+
+  console.log('\n[13] Antigravity: camelCase payloads and injectSteps replies');
+  const agyBase = { conversationId: 'agy-conv-0001', workspacePaths: [MAIN], cwd: MAIN,
+    transcriptPath: '/fake/agy.jsonl' };
+  const stepText = r => (((r.injectSteps || [])[0] || {}).systemMessage || {}).systemMessage || '';
+  const s1 = hook('context', Object.assign({ hookEventName: 'SessionStart' }, agyBase), ['--host', 'agy']);
+  check('session start injects the summary', /test-writer/.test(stepText(s1)), JSON.stringify(s1).slice(0, 200));
+  const s2 = hook('context', Object.assign({ hookEventName: 'PreInvocation', invocationNum: 0 }, agyBase), ['--host', 'agy']);
+  check('unchanged board is not re-injected', JSON.stringify(s2) === '{}', JSON.stringify(s2).slice(0, 200));
+  const e1 = hook('post-edit', Object.assign({ hookEventName: 'PostToolUse',
+    toolCall: { id: 't1', name: 'edit_file', args: { Path: path.join(MAIN, 'src', 'auth', 'token.ts') } } }, agyBase));
+  check('after-tool hook answers {} (host detected without --host)', JSON.stringify(e1) === '{}', JSON.stringify(e1));
+  const s3 = hook('context', Object.assign({ hookEventName: 'PreInvocation', invocationNum: 1 }, agyBase), ['--host', 'agy']);
+  check('queued edit notice arrives on the next model call', /working (on this same file|in src\/auth)/i.test(stepText(s3)), JSON.stringify(s3).slice(0, 300));
+  const s4 = hook('context', Object.assign({ hookEventName: 'PreInvocation', invocationNum: 2 }, agyBase), ['--host', 'agy']);
+  check('notice is delivered once', JSON.stringify(s4) === '{}', JSON.stringify(s4).slice(0, 200));
+  const agyRead = await mcp(MAIN, [{ name: 'board_read', args: {} }]);
+  check('agy session is labelled as agy', /## agy:agy-conv/.test(textOf(agyRead, 1)), textOf(agyRead, 1).slice(0, 500));
+  const none = hook('context', { hookEventName: 'SessionStart', conversationId: 'agy-nows', workspacePaths: [], cwd: '' }, ['--host', 'agy']);
+  check('no workspace means no board and a bare {}', JSON.stringify(none) === '{}');
+
+  console.log('\n[14] cross-project read');
+  const all = await mcp(FOREIGN, [{ name: 'board_read', args: { all_projects: true } }]);
+  check('all_projects lists this project with its agents',
+    textOf(all, 1).includes(board.projectKey(MAIN)) && /helper \[codex\]/.test(textOf(all, 1)), textOf(all, 1).slice(0, 300));
+
+  console.log('\n[15] still nothing can block');
+  check('no permissionDecision or decision emitted by any host',
+    !allHookOutput.some(o => o.includes('permissionDecision') || o.includes('"decision"')));
+
+  const init = await new Promise(res => {
+    const p = spawn('node', [SERVER], { cwd: FOREIGN, stdio: ['pipe', 'pipe', 'pipe'] });
+    let b = '';
+    p.stdout.on('data', d => { b += d; if (b.includes('\n')) { p.kill(); res(JSON.parse(b.split('\n')[0])); } });
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: {} }) + '\n');
+  });
+  check('initialize carries usage instructions for every host', /pass `cwd`/.test(init.result.instructions || ''));
 
   try { fs.rmSync(path.join(board.ROOT, board.projectKey(MAIN)), { recursive: true, force: true }); } catch (e) {}
   try { sh('git', ['worktree', 'remove', '--force', WT], MAIN); } catch (e) {}

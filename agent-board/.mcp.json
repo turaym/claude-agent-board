@@ -3,7 +3,12 @@
     "agent-board": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/board-server.js"]
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/board-server.js"
+      ],
+      "env": {
+        "AGENT_BOARD_HOST": "claude"
+      }
     }
   }
 }

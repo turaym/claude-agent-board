@@ -73,20 +73,26 @@ function boardDir(cwd) {
   return dir;
 }
 
+// Label prefix per host, so a peer can tell a Codex or Antigravity session from
+// a Claude one. Claude keeps "session:" so its labels match older plugin copies.
+const HOST_PREFIX = { claude: 'session', codex: 'codex', agy: 'agy' };
+
 /**
  * Identify the calling agent. Subagents share the parent's session_id, so
  * transcript_path is preferred as the discriminator; an explicit
- * CLAUDE_AGENT_ID always wins.
+ * CLAUDE_AGENT_ID always wins. `payload` is the host-neutral shape that
+ * board-hook.js normalises every host's hook input into.
  */
-function agentIdentity(payload) {
+function agentIdentity(payload, host) {
   payload = payload || {};
   const explicit = process.env.CLAUDE_AGENT_ID;
   if (explicit) return { id: explicit.replace(/[^a-z0-9._-]/gi, '_'), label: explicit };
 
   const seed = payload.transcript_path || payload.session_id || String(process.ppid);
   const id = crypto.createHash('sha1').update(String(seed)).digest('hex').slice(0, 12);
+  const prefix = HOST_PREFIX[host] || HOST_PREFIX.claude;
   const label = payload.session_id
-    ? 'session:' + String(payload.session_id).slice(0, 8)
+    ? prefix + ':' + String(payload.session_id).replace(/^thr_/, '').slice(0, 8)
     : 'agent:' + id;
   return { id: id, label: label };
 }
@@ -165,11 +171,17 @@ function saveClaim(dir, claim) {
   return claim;
 }
 
-function ensureClaim(dir, identity, payload) {
+function ensureClaim(dir, identity, payload, host) {
   payload = payload || {};
-  return loadClaim(dir, identity.id) || {
+  const existing = loadClaim(dir, identity.id);
+  if (existing) {
+    if (host && !existing.host) existing.host = host;
+    return existing;
+  }
+  return {
     agentId: identity.id,
     agent: identity.label,
+    host: host || null,
     session: payload.session_id || null,
     cwd: payload.cwd || process.cwd(),
     scope: null,
@@ -243,13 +255,20 @@ function peersNear(dir, file, selfId, cwd) {
   return out;
 }
 
+/** Display name for a claim: its label, tagged with the host when one is known. */
+function who(c) {
+  if (!c.host) return c.agent;
+  const tag = '[' + c.host + ']';
+  return String(c.agent).toLowerCase().startsWith(c.host) ? c.agent : c.agent + ' ' + tag;
+}
+
 /** One-line-per-agent presence summary, or null when nobody else is around. */
 function summarise(dir, selfId) {
   const others = allClaims(dir).filter(c => c.agentId !== selfId);
   if (!others.length) return null;
 
   const lines = others.map(c => {
-    const bits = ['- ' + c.agent];
+    const bits = ['- ' + who(c)];
     if (c.scope) bits.push(c.scope);
     if (c.status) bits.push('now: ' + c.status);
     if (c.areas && c.areas.length) bits.push('in: ' + c.areas.map(a => a.rel).join(', '));
@@ -260,9 +279,50 @@ function summarise(dir, selfId) {
   return others.length + ' other agent(s) working on this project:\n' + lines.join('\n');
 }
 
+/**
+ * Fingerprint of who else is on the board -- ids and scopes only, never status
+ * or edits, which change constantly. Hosts that keep every injected message in
+ * the transcript (Antigravity) re-inject the summary only when this changes.
+ */
+function presenceDigest(dir, selfId) {
+  const rows = allClaims(dir).filter(c => c.agentId !== selfId)
+    .map(c => c.agentId + '|' + (c.scope || '')).sort();
+  return rows.length ? crypto.createHash('sha1').update(rows.join('\n')).digest('hex').slice(0, 16) : '';
+}
+
+/**
+ * Per-agent injection state, kept apart from claims so that reading the board
+ * never makes an agent look present. Old plugin copies ignore this folder.
+ */
+function seenPath(dir, agentId) { return path.join(dir, 'seen', agentId + '.json'); }
+function loadSeen(dir, agentId) { return readJSON(seenPath(dir, agentId), {}); }
+function saveSeen(dir, agentId, state) {
+  try {
+    fs.mkdirSync(path.join(dir, 'seen'), { recursive: true });
+    writeJSONAtomic(seenPath(dir, agentId), Object.assign({ at: new Date().toISOString() }, state));
+  } catch (e) { /* best-effort */ }
+}
+
+/** Every project board with at least one live agent: [{ key, dir, claims }]. */
+function allBoards() {
+  let names = [];
+  try { names = fs.readdirSync(ROOT).filter(n => !n.startsWith('.')); } catch (e) { return []; }
+  const out = [];
+  for (const key of names) {
+    const dir = path.join(ROOT, key);
+    let isDir = false;
+    try { isDir = fs.statSync(dir).isDirectory(); } catch (e) {}
+    if (!isDir) continue;
+    const claims = allClaims(dir);
+    if (claims.length) out.push({ key: key, dir: dir, claims: claims });
+  }
+  return out;
+}
+
 module.exports = {
   ROOT, PRESENCE_TTL_MS, TOUCH_TTL_MS,
-  boardDir, projectKey, agentIdentity, normPath, within, toRel, worktreeRoot,
+  boardDir, projectKey, gitCommonRoot, agentIdentity, normPath, within, toRel, worktreeRoot,
   loadClaim, allClaims, saveClaim, ensureClaim, releaseClaim,
-  appendLedger, tailLedger, peersNear, summarise,
+  appendLedger, tailLedger, peersNear, summarise, who,
+  presenceDigest, loadSeen, saveSeen, allBoards,
 };

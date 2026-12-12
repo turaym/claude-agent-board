@@ -63,6 +63,14 @@ pick different files, or carry on.
   and cross-worktree presence is exact. To separate siblings precisely, launch each with a
   distinct `CLAUDE_AGENT_ID` environment variable.
 
+## Other hosts
+
+Codex and Antigravity sessions share these boards once `scripts/connect.js` has wired them.
+Their entries carry `codex:` / `agy:` labels or a `[codex]` / `[agy]` tag. They pass `cwd`
+on every call because their board server is not started inside the project. Use
+`board_read` with `all_projects: true` when work spans repositories, such as an engine
+rebuild that affects every project built on it.
+
 ## When orchestrating
 
 Give each dispatched agent a distinct name and tell it to announce with that name. Then

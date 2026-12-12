@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "agent-board",
-  "description": "Presence awareness for concurrent Claude Code agents",
+  "description": "Presence awareness for concurrent coding agents (Claude Code, Codex, Antigravity)",
   "owner": {
     "name": "Matej Turay",
     "url": "https://github.com/turaym"
@@ -11,7 +11,7 @@
       "name": "agent-board",
       "source": "./agent-board",
       "description": "Let parallel agents see who else is working where. Shared presence board across subagents, worktrees and concurrent sessions. Awareness only - never blocks an edit.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": {
         "name": "Matej Turay"
       },
